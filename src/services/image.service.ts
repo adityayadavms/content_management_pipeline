@@ -6,6 +6,7 @@ import { encode } from "blurhash";
 import logger from "../logger";
 import { imageRepository } from "../repositories/image.repository";
 import { StorageService } from "../storage/storage.interface";
+import { NotFoundError } from "../errors";
 
 // The variant widths we generate — covers mobile, tablet, desktop
 const VARIANT_WIDTHS = [320, 640, 1080] as const;
@@ -28,14 +29,116 @@ interface IngestResult {
   deduplicated: boolean;
 }
 
+interface RetrieveResult {
+  id: string;
+  url: string;
+  width: number;
+  height: number;
+  blurhash: string | null;
+  mimeType: string;
+}
+
 export class ImageService {
   constructor(private storage: StorageService) {}
 
-  async ingest(
-    buffer: Buffer,
-    ownerType: string,
-    ownerId: string
-  ): Promise<IngestResult> {
+  // ─── RETRIEVE ─────────────────────────────────────────────────
+  // Fetches image metadata from DB, signs a presigned URL for the
+  // requested variant (or the best match), and returns it.
+  //
+  // Flow: findById → pick variant → sign URL → return metadata + URL
+
+  async retrieve(id: string , w?: string): Promise<RetrieveResult> {
+
+    // ── Step 1: Fetch the record from DB ──────────────────────
+    const record = await imageRepository.findById(id);
+
+    if (!record) {
+      throw new NotFoundError("Image not found");
+    }
+
+    // ── Step 2: Get the variants map ──────────────────────────
+    // Stored as JSON in Postgres, Prisma returns it as unknown
+    // We know the shape: { "320": "owner/id/hash/320.webp", ... }
+    const variants = record.variants as Record<string, string>;
+
+    // Safety check — if variants is empty, something went wrong during upload
+    const variantKeys = Object.keys(variants);
+    if (variantKeys.length === 0) {
+      throw new NotFoundError("Image variants not available");
+    }
+
+    // ── Step 3: Pick the right variant ────────────────────────
+    let storageKey: string;
+
+    if (w && variants[w]) {
+      // Exact match — client asked for ?w=640 and we have a 640 variant
+      storageKey = variants[w];
+      logger.debug({ width: w, key: storageKey }, "Exact variant match");
+
+    } else if (w) {
+      // Client asked for a width we don't have (e.g., ?w=1080 but image was 500px)
+      // Pick the nearest variant that is ≤ the requested width
+      storageKey = this.pickNearestVariant(variants, parseInt(w, 10));
+      logger.debug({ requested: w, key: storageKey }, "Nearest variant selected");
+
+    } else {
+      // No ?w= provided — return the largest available variant
+      const largest = variantKeys
+        .map(Number)
+        .sort((a, b) => b - a)[0];
+      storageKey = variants[String(largest)];
+      logger.debug({ width: largest, key: storageKey }, "Largest variant selected");
+    }
+
+    // ── Step 4: Get a presigned URL from storage ──────────────
+    // MinIO in dev, R2 in prod — both return a time-limited signed URL
+    const url = await this.storage.getReadUrl(storageKey);
+
+    logger.info({ id: record.id, key: storageKey }, "Image retrieved");
+
+    // ── Step 5: Return metadata + URL ─────────────────────────
+    return {
+      id: record.id,
+      url,
+      width: record.width,
+      height: record.height,
+      blurhash: record.blurhash,
+      mimeType: record.mimeType,
+    };
+  }
+
+  // ─── PICK NEAREST VARIANT ───────────────────────────────────
+  // When the requested width doesn't exist (e.g., image is 500px so
+  // no 1080 variant), find the closest variant ≤ requested width.
+  // If none is ≤ (e.g., ?w=100 but smallest is 320), return the smallest.
+  //
+  // Example:
+  //   variants = { "320": "key/320.webp", "640": "key/640.webp" }
+  //   requestedWidth = 1080
+  //   → returns "key/640.webp" (largest available ≤ 1080)
+
+  private pickNearestVariant(variants: Record<string, string>,requestedWidth: number): string {
+    // Parse variant keys as numbers and sort descending
+    const widths = Object.keys(variants)
+      .map(Number)
+      .sort((a, b) => b - a);  // [1080, 640, 320] or [640, 320] etc.
+
+    // Find the first (largest) width that is ≤ requested
+    const best = widths.find((w) => w <= requestedWidth);
+
+    if (best !== undefined) {
+      return variants[String(best)];
+    }
+
+    // Edge case: all variants are larger than requested (e.g., ?w=100)
+    // Return the smallest available — better than nothing
+    const smallest = widths[widths.length - 1];
+    return variants[String(smallest)];
+  }
+
+  // ─── INGEST (existing) ──────────────────────────────────────
+
+  async ingest(buffer: Buffer,ownerType: string,ownerId: string): Promise<IngestResult> {
 
     // ── Step 1: Magic bytes check ──────────────────────────────
     // Dynamic import because file-type is ESM-only
