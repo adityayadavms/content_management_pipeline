@@ -3,9 +3,13 @@
 import { Router } from "express";
 import { authenticate } from "../middleware/authenticate";
 import { authorize } from "../middleware/authorize";
-import { validateBody } from "../middleware/validate";
+import { validateBody, validateParams, validateQuery } from "../middleware/validate";
 import { upload } from "../middleware/upload";
-import { uploadImageSchema } from "../schemas/image.schema";
+import {
+  uploadImageSchema,
+  retrieveImageParamsSchema,
+  retrieveImageQuerySchema,
+} from "../schemas/image.schema";
 import { ImageController } from "../controllers/image.controller";
 import { ImageService } from "../services/image.service";
 import { MinioStorage } from "../storage/minio.storage";
@@ -32,6 +36,21 @@ router.post(
   validateBody(uploadImageSchema),     // 3. Validate ownerType + ownerId
   authorize("user", "admin"),          // 4. Check role is allowed
   imageController.upload               // 5. Process and store
+);
+
+// ── GET /images/:id?w=320 ─────────────────────────────────
+// Much simpler than POST — no file upload, no body
+//
+//   authenticate → validateParams → validateQuery → authorize → controller
+//   "who?"        ":id ok?"        "?w= ok?"       "allowed?"   "fetch it"
+//
+router.get(
+  "/images/:id",
+  authenticate,                                    // 1. Verify JWT → req.user
+  validateParams(retrieveImageParamsSchema),        // 2. Validate :id is a UUID
+  validateQuery(retrieveImageQuerySchema),          // 3. Validate ?w= is 320|640|1080 or absent
+  authorize("user", "admin"),                       // 4. Check role is allowed
+  imageController.retrieve                          // 5. Fetch metadata + sign URL
 );
 
 export default router;
