@@ -1,4 +1,4 @@
-# Image Management Pipeline
+# Content Management Pipeline
 
 A small, type-safe image ingestion service that validates uploads, removes
 metadata, generates responsive WebP variants, creates a BlurHash placeholder,
