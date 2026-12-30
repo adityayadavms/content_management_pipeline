@@ -11,7 +11,7 @@ import { upload } from "./middleware/upload";
 import { validateBody } from "./middleware/validate";
 import { uploadImageSchema } from "./schemas/image.schema";
 import imageRoutes from "./routes/image.routes";
-
+import documentRoutes from "./routes/document.routes";
 // Temporary test route — remove after testing
 
 const app = express();
@@ -61,6 +61,7 @@ app.get("/healthz", (_req, res) => {
 
 app.use(authRoutes);
 app.use(imageRoutes);
+app.use(documentRoutes);
 
 // --- Test route (remove later) ---
 app.get("/test-error", () => {

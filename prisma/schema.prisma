@@ -24,3 +24,23 @@ model ImageAsset {
   @@index([checksum], map: "idx_checksum")
   @@map("image_assets")
 }
+
+model DocumentAsset {
+  id           String   @id @default(uuid())
+  checksum     String
+  mimeType     String   @map("mime_type")
+  originalName String   @map("original_name")
+  extension    String
+  size         Int
+  storageKey   String   @map("storage_key")
+  ownerType    String   @map("owner_type")
+  ownerId      String   @map("owner_id")
+  metadata     Json?
+
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@index([ownerType, ownerId], map: "idx_doc_owner")
+  @@index([checksum], map: "idx_doc_checksum")
+  @@map("document_assets")
+}
