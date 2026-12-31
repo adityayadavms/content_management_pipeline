@@ -8,23 +8,33 @@ import {
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import logger from "../logger";
 import { StorageService } from "./storage.interface";
+import { config } from "../config/env";
 
 export class MinioStorage implements StorageService {
   private client: S3Client;
   private bucket: string;
 
   constructor() {
-    this.bucket = process.env.MINIO_BUCKET || "images";
+    this.bucket = config.storage.bucket;
 
     this.client = new S3Client({
-      endpoint: `http://${process.env.MINIO_ENDPOINT}:${process.env.MINIO_PORT}`,
-      region: "us-east-1",
+      endpoint: config.storage.endpoint,
+      region: config.storage.region,
       credentials: {
-        accessKeyId: process.env.MINIO_ACCESS_KEY || "dev",
-        secretAccessKey: process.env.MINIO_SECRET_KEY || "devsecret",
+        accessKeyId: config.storage.accessKey,
+        secretAccessKey: config.storage.secretKey,
       },
-      forcePathStyle: true,
+      forcePathStyle: config.storage.forcePathStyle,
     });
+
+    logger.info(
+      {
+        endpoint: config.storage.endpoint,
+        bucket: this.bucket,
+        forcePathStyle: config.storage.forcePathStyle,
+      },
+      "S3 client initialized"
+    );
   }
 
   async ensureBucket(): Promise<void> {
@@ -32,10 +42,20 @@ export class MinioStorage implements StorageService {
       await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
       logger.debug({ bucket: this.bucket }, "Bucket exists");
     } catch {
-      logger.info({ bucket: this.bucket }, "Creating bucket");
-      await this.client.send(
-        new CreateBucketCommand({ Bucket: this.bucket })
-      );
+      // On Supabase, buckets are created via dashboard — not via S3 API.
+      // This will work for MinIO locally but may fail on Supabase.
+      // That's fine — the bucket already exists in Supabase (you created it in Step 2).
+      try {
+        logger.info({ bucket: this.bucket }, "Creating bucket");
+        await this.client.send(
+          new CreateBucketCommand({ Bucket: this.bucket })
+        );
+      } catch (createErr) {
+        logger.warn(
+          { bucket: this.bucket, error: createErr },
+          "Could not create bucket — it may already exist in cloud storage"
+        );
+      }
     }
   }
 
